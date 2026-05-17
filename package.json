@@ -1,0 +1,19 @@
+{
+  "name": "line-hybrid-bot",
+  "version": "2.0.0",
+  "description": "LINE AI Bot - Pure Messaging API (no Playwright, Deploy to Render)",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "webhook": "node src/webhook.js",
+    "worker": "node src/worker.js",
+    "ai:test": "node src/worker.js ai:test"
+  },
+  "dependencies": {
+    "dotenv": "^16.3.1",
+    "express": "^4.18.2",
+    "node-cron": "^3.0.3",
+    "better-sqlite3": "^11.0.0",
+    "uuid": "^9.0.0"
+  }
+}

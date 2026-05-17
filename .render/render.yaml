@@ -1,0 +1,47 @@
+staging: false
+ignoreHealthCheck: false
+healthCheckPath: /health
+region: oregon
+
+services:
+  - type: web
+    name: line-ai-bot
+    env: node
+    region: oregon
+    buildCommand: npm install
+    startCommand: node src/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LINE_CHANNEL_ID
+        sync: false
+      - key: LINE_CHANNEL_SECRET
+        sync: false
+      - key: LINE_ACCESS_TOKEN
+        sync: false
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: MiniMax-M2.7
+      - key: WEBHOOK_PORT
+        value: "10000"
+      - key: QUEUE_FILE
+        value: /data/queue.json
+      - key: PROCESSED_FILE
+        value: /data/processed.json
+      - key: CACHE_DB
+        value: /data/cache.db
+      - key: USERS_DB
+        value: /data/users.db
+      - key: BETWEEN_MESSAGE_DELAY
+        value: "500"
+      - key: TAVILY_API_KEY
+        sync: false
+        # 可選：若需要搜尋功能
+
+# 讓 Render 不休眠（付費功能可忽略）
+# 另一個方式：https://render.com/docs/sleeping#disabling-sleep-on-a-service
