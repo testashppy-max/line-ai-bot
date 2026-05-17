@@ -1,8 +1,12 @@
 node_modules/
 data/
+logs/
 *.log
 .env
 .DS_Store
 *.db
 cookies/
 windows-agent/
+C:/
+test_cdp.mjs
+*.save
