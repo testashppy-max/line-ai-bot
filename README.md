@@ -1,183 +1,159 @@
-# LINE Hybrid Bot - WSL2 AI + Windows Playwright 架構
+# LINE AI Bot - Pure Messaging API
 
-## 架構說明
+正式部署於 Render.com，無需 Playwright/Chrome/Windows Agent。
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  WSL2（左邊）                                            │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐              │
-│  │ Webhook  │→ │ AI Worker│→ │ Queue    │              │
-│  │ Server   │  │ (MiniMax)│  │          │              │
-│  └────┬─────┘  └────┬─────┘  └──────────┘              │
-│       │             │                                   │
-│       │  HTTP POST   │                                   │
-│       └──────────────┴──────────→  http://172.31.64.1:7788 │
-└─────────────────────────────────────────────────────────┘
-                                        │
-                                        ▼
-┌─────────────────────────────────────────────────────────┐
-│  Windows（右邊）                                          │
-│  ┌──────────────────────────────────┐                  │
-│  │  Node.js Windows Agent (port 7788)│                  │
-│  │  + Playwright + Chrome CDP       │                  │
-│  │  → 操作 LINE OA Manager           │                  │
-│  └──────────────────────────────────┘                  │
-│                         │                              │
-│                         │ CDP localhost:9333           │
-│                         ▼                              │
-│              ┌─────────────────────┐                   │
-│              │ Chrome (已登入狀態)  │                   │
-│              └─────────────────────┘                   │
-└─────────────────────────────────────────────────────────┘
-```
-
-**為什麼這樣做？**
-- WSL2 → Windows CDP TCP 被 Hyper-V 防火牆阻擋，繞過方式：WSL2 透過 HTTP 叫 Windows Agent
-- LINE reply API 的 reply_token 只能用一次且有效期短 → 適合快速回覆「思考中...」
-- LINE push API 每月限 500 條 → 用 OA Manager 後台發送不受此限制
-
----
-
-## 資料夾結構
+## 架構
 
 ```
-line-hybrid-bot/
-├── src/
-│   ├── index.js          # 主程式（啟動 Webhook + Worker）
-│   ├── webhook.js        # LINE Webhook 接收伺服器
-│   ├── queue.js          # 訊息佇列
-│   ├── browser_oa.js     # HTTP client → Windows Agent
-│   └── worker.js         # AI Worker（取佇列 → AI → 發送）
-├── windows-agent/         # Windows 端（Node.js + Playwright）
-│   ├── server.js         # HTTP API server (port 7788)
-│   ├── browser.js        # Playwright + Chrome CDP 控制
-│   └── package.json
-├── data/                  # 佇列資料
-├── .env                   # 設定
-└── package.json
+LINE User
+  → LINE Platform (HTTPS webhook)
+  → Render: https://<service>.onrender.com/webhook
+  → Worker (AI Router)
+    ├─ chat        → replyMessage
+    ├─ image       → loading → pushMessage (image)
+    ├─ news/sports/finance/weather → local cache → replyMessage
+    └─ deep_search → pushMessage
 ```
 
----
+## 部署步驟
 
-## 啟動流程（順序很重要）
-
-### Step 1：確認 Chrome 已用 remote-debugging-port 啟動
-
-在 **Windows** 開 PowerShell 或 CMD：
-
-```cmd
-# 確認 Chrome 在 port 9333 執行中
-curl http://localhost:9333/json/version
-```
-
-如果沒有執行，用這個指令啟動（或者用 `start_chrome_for_wsl2.bat`）：
-
-```cmd
-start chrome --remote-debugging-port=9333
-```
-
-### Step 2：啟動 Windows Agent
-
-在 **Windows** 的 `line-hybrid-bot/windows-agent/` 目錄：
-
-```cmd
-cd line-hybrid-bot\windows-agent
-npm install
-npm start
-```
-
-看到這個就是啟動成功：
-```
-║   Listening: http://0.0.0.0:7788             ║
-║     POST /send   → send LINE message          ║
-```
-
-### Step 3：測試 Windows Agent（可選）
-
-在 **Windows** 測試 health endpoint：
-```cmd
-curl http://localhost:7788/health
-```
-
-### Step 4：啟動 WSL2 Webhook + Worker
-
-在 **WSL2** 終端機：
+### 1. 推送 GitHub
 
 ```bash
 cd /home/testa/line-hybrid-bot
+git remote add origin https://github.com/<username>/line-ai-bot.git
+git push -u origin main
+```
 
-# 終端機 1：Cloudflare Tunnel
-cloudflared tunnel --url http://localhost:3000
+### 2. Render 建立服務
 
-# 終端機 2：Bot 本體
+1. 登入 https://render.com
+2. Dashboard → New → Static Site（選 Web Service）
+3. 連接 GitHub repo：`line-ai-bot`
+4. 設定：
+   - **Name**: `line-ai-bot-bot`（或自己選）
+   - **Region**: Oregon
+   - **Branch**: `main`
+   - **Root Directory**: (留空)
+   - **Runtime**: Node
+   - **Build Command**: `npm install`
+   - **Start Command**: `node src/index.js`
+   - **Plan**: Free
+
+### 3. 設定 Environment Variables
+
+在 Render Dashboard → Environment 分頁加入：
+
+| Key | Value |
+|-----|-------|
+| `LINE_CHANNEL_ID` | `2010093243` |
+| `LINE_CHANNEL_SECRET` | （你的 LINE Channel Secret） |
+| `LINE_ACCESS_TOKEN` | （你的 LINE Access Token） |
+| `AI_BASE_URL` | `https://milukey.cn/v1` |
+| `AI_API_KEY` | （你的 MiniMax API Key） |
+| `AI_MODEL` | `MiniMax-M2.7` |
+| `TAVILY_API_KEY` | （可選，深度搜尋用） |
+
+### 4. 開機
+
+Deploy → Manual Deploy → Deploy latest
+
+### 5. 確認 Health
+
+```
+https://<service>.onrender.com/health
+```
+
+### 6. 更新 LINE Console Webhook URL
+
+```
+https://<service>.onrender.com/webhook
+```
+
+Verify → Success
+
+### 7. 關閉 Echo（LINE Developer Console）
+
+Settings → Messaging API → Auto-reply → Disable
+
+---
+
+## Keep Alive（免費版不休眠）
+
+Render 免費版 15 分鐘無流量會休眠。處理方式：
+
+### 方案 A：外部 cron 每 5 分鐘 ping（推薦）
+
+用戶或其他伺服器幫你 ping：
+
+```bash
+# 每 5 分鐘 GET /ping
+curl https://<service>.onrender.com/ping
+```
+
+### 方案 B：UptimeRobot 監控
+
+1. 註冊 https://uptimerobot.com
+2. 新增 Monitor → HTTPS(s)
+3. URL: `https://<service>.onrender.com/ping`
+4. Interval: 5 minutes
+
+### 方案 C：Render 付費版
+
+Render Plus Plan（$7/月）永不休眠。
+
+---
+
+## LINE Messaging API 功能
+
+| 功能 | 方法 | 說明 |
+|------|------|------|
+| 一般聊天回覆 | replyMessage | 低延遲，replyToken |
+| 圖片生成 | pushMessage + Image | loading 動畫後發送 |
+| Loading 動畫 | POST /v2/bot/chat/loading/start | 思考中顯示... |
+| 新聞/體育/財經 | 查本地 cache → replyMessage | 每 10 分鐘更新 |
+| 天氣 | 查本地 cache → replyMessage | wttr.in 資料 |
+| 深度搜尋 | pushMessage | Tavily API（可選） |
+
+## 目錄結構
+
+```
+src/
+├── index.js       # 主程式（啟動 scheduler + worker + webhook）
+├── webhook.js     # LINE Webhook Server
+├── worker.js      # AI Router
+├── queue.js       # 訊息佇列（JSON 檔案）
+├── cache.js       # SQLite 本地知識庫
+├── scheduler.js   # 每 10 分鐘更新 cache
+├── loading.js     # LINE Loading Animation API
+├── replyToken.js  # replyMessage 工具
+├── pushMessage.js # pushMessage 工具
+└── users.js       # SQLite 用戶資料庫
+
+data/
+├── queue.json      # 訊息佇列
+├── processed.json  # 已處理訊息記錄
+├── cache.db        # 知識快取（SQLite）
+└── users.db        # 用戶資料（SQLite）
+
+.render/
+└── render.yaml     # Render 部署設定
+```
+
+## 本地測試
+
+```bash
+npm install
 npm start
+# 另一終端：
+curl -X POST http://localhost:3000/webhook \
+  -H "Content-Type: application/json" \
+  -d '{"events":[]}'
 ```
 
-### Step 5：設定 LINE Webhook URL
+## 問題排查
 
-1. 前往 https://developers.line.biz/console/
-2. Messaging API → Webhook URL：
-   ```
-   https://xxx.cloudflared.net/webhook
-   ```
-3. 點「Verify」確認
-
----
-
-## Windows Agent API
-
-| Method | Path | 說明 |
-|--------|------|------|
-| POST | `/send` | 發送訊息到 LINE OA Manager |
-| GET | `/health` | 健康檢查 |
-| GET | `/status` | Agent 狀態 |
-
-`POST /send` 請求格式：
-```json
-{
-  "userId": "U123...",
-  "userName": "小明",
-  "messageText": "你好，請幫我查詢..."
-}
-```
-
----
-
-## 第一次設定（需要登入 OA Manager）
-
-Windows Agent 啟動後，會自動嘗試用 `.env` 裡的 `OA_EMAIL` / `OA_PASSWORD` 登入。
-
-如果需要手動登入：
-1. 用 Chrome 開 `https://manager.line.biz/account`
-2. 登入你的 LINE OA 帳號
-3. 保持登入狀態，Agent 就可以使用同一個 Chrome session
-
----
-
-## 重要設定參數（.env）
-
-| 參數 | 說明 | 預設值 |
-|------|------|--------|
-| `WINDOWS_AGENT_HOST` | Windows IP（從 WSL2 可達） | 172.31.64.1 |
-| `WINDOWS_AGENT_PORT` | Windows Agent HTTP port | 7788 |
-| `BETWEEN_MESSAGE_DELAY` | 兩條訊息間隔（毫秒） | 500 |
-| `QUEUE_FILE` | 佇列檔案位置 | data/queue.json |
-
----
-
-## 常見問題
-
-**Q: WSL2 無法連到 Windows Agent (172.31.64.1:7788)？**
-A: 確認 Windows 防火牆允許 7788  inbound，或暫時關閉測試：
-```powershell
-netsh advfirewall firewall add rule name="LINE Agent" dir=in action=allow protocol=tcp localport=7788
-```
-
-**Q: Agent 噴 `login failed`？**
-A: 檢查 `.env` 的 `OA_EMAIL` / `OA_PASSWORD` 是否正確。
-
-**Q: 想看 Agent 收到什麼指令？**
-A: Agent console 會 log 所有請求，也可以在 Windows 開 `curl localhost:7788/status` 查看。
-
-**Q: Chrome 被偵測為自動化？**
-A: Windows Agent 用的 Playwright 接管已登入的 Chrome，LINE 無法簡單偵測。降低打字速度（調高 `browser.js` 裡的 `MIN/MAX` delay）可進一步減少風險。
+- Health 404 → webhook server 未正常啟動，檢查 `npm install` 和 logs
+- LINE 無回覆 → LINE Console Webhook URL 設錯或未 Verify
+- 429 Error → replyToken 過期，改用 pushMessage fallback
+- AI 無回應 → 檢查 AI_BASE_URL 和 AI_API_KEY 是否正確

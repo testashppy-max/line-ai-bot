@@ -1,20 +1,23 @@
+# Render Blueprint
+# Deploy: render.yaml
+# Docs: https://render.com/docs/blueprint-spec
+
 staging: false
-ignoreHealthCheck: false
-healthCheckPath: /health
-region: oregon
 
 services:
   - type: web
     name: line-ai-bot
-    env: node
+    runtime: node
     region: oregon
+    plan: free
     buildCommand: npm install
     startCommand: node src/index.js
     healthCheckPath: /health
-    autoDeploy: true
     envVars:
       - key: NODE_ENV
         value: production
+      - key: PORT
+        value: "10000"
       - key: LINE_CHANNEL_ID
         sync: false
       - key: LINE_CHANNEL_SECRET
@@ -22,13 +25,12 @@ services:
       - key: LINE_ACCESS_TOKEN
         sync: false
       - key: AI_BASE_URL
+        value: https://milukey.cn/v1
         sync: false
       - key: AI_API_KEY
         sync: false
       - key: AI_MODEL
         value: MiniMax-M2.7
-      - key: WEBHOOK_PORT
-        value: "10000"
       - key: QUEUE_FILE
         value: /data/queue.json
       - key: PROCESSED_FILE
@@ -41,7 +43,3 @@ services:
         value: "500"
       - key: TAVILY_API_KEY
         sync: false
-        # 可選：若需要搜尋功能
-
-# 讓 Render 不休眠（付費功能可忽略）
-# 另一個方式：https://render.com/docs/sleeping#disabling-sleep-on-a-service
