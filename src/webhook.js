@@ -1,6 +1,9 @@
 /**
  * LINE Hybrid Bot - Webhook Server (Pure LINE Messaging API)
  * 職責：接收 LINE Webhook 事件 → 寫入佇列 → Worker 處理
+ *
+ * 重要：LINE 要求 webhook 必須在 1-2 秒內回 200，否則 timeout。
+ * 所有耗時操作（profile fetch、SQLite、佇列寫入）全部移到 response 之後執行。
  */
 
 import express from 'express';
@@ -24,6 +27,8 @@ function verifySignature(rawBody, signature, channelSecret) {
   return signature === digest;
 }
 
+// ─── 非同步背景處理（不阻塞 webhook response）───
+
 async function getDisplayName(userId) {
   try {
     const res = await fetch('https://api.line.me/v2/bot/profile/' + userId, {
@@ -39,10 +44,44 @@ async function getDisplayName(userId) {
   return userId;
 }
 
-app.post(process.env.LINE_WEBHOOK_PATH || '/webhook', async (req, res) => {
-  const signature = req.headers['x-line-signature'];
-  const rawBody  = req.rawBody;
+async function processEvent(event) {
+  try {
+    if (event.type !== 'message' || event.source.type !== 'user') return;
 
+    const userId      = event.source.userId;
+    const replyToken  = event.replyToken;
+    const messageText = (event.message.text || '').trim();
+    const messageId   = event.message.id;
+
+    if (!messageText) return;
+
+    const displayName = await getDisplayName(userId);
+    const user = getOrCreateUser(userId, displayName);
+    const nameToUse = user.note_name || user.line_name;
+
+    console.log('[Webhook] From ' + nameToUse + ': ' + messageText);
+
+    await enqueueMessage({
+      userId,
+      userName: nameToUse,
+      messageText,
+      messageId,
+      timestamp: Date.now(),
+      replyToken,
+    });
+  } catch (err) {
+    console.error('[Webhook] Event processing error:', err.message);
+  }
+}
+
+// ─── Webhook Handler ───
+// 原則：LINE webhook 抵達後，馬上回 200。所有後續處理全部在背景執行。
+
+app.post(process.env.LINE_WEBHOOK_PATH || '/webhook', (req, res) => {
+  const signature = req.headers['x-line-signature'];
+  const rawBody   = req.rawBody;
+
+  // 驗證 signature（這個運算很快，在回 200 之前做是 OK 的）
   if (signature && !verifySignature(rawBody, signature, process.env.LINE_CHANNEL_SECRET)) {
     console.error('[Webhook] Invalid signature');
     return res.status(403).send('Forbidden');
@@ -51,14 +90,13 @@ app.post(process.env.LINE_WEBHOOK_PATH || '/webhook', async (req, res) => {
   const events = req.body.events || [];
   console.log('[Webhook] ' + events.length + ' event(s) at ' + new Date().toISOString());
 
-  for (const event of events) {
-    handleEvent(event).catch(err => {
-      console.error('[Webhook] Event exception:');
-      console.error(err.stack);
-    });
-  }
-
+  // ★ 立刻回 200，確保 LINE 不 timeout
   res.status(200).send('OK');
+
+  // ★ 所有耗時處理搬到 response 之後，使用 setImmediate 確保在下一個事件循環執行
+  for (const event of events) {
+    setImmediate(() => processEvent(event));
+  }
 });
 
 // ─── Admin APIs ───
@@ -100,32 +138,6 @@ app.get('/health', (_req, res) => {
 app.get('/ping', (_req, res) => {
   res.send('pong');
 });
-
-async function handleEvent(event) {
-  if (event.type !== 'message' || event.source.type !== 'user') return;
-
-  const userId      = event.source.userId;
-  const replyToken  = event.replyToken;
-  const messageText = (event.message.text || '').trim();
-  const messageId   = event.message.id;
-
-  if (!messageText) return;
-
-  const displayName = await getDisplayName(userId);
-  const user = getOrCreateUser(userId, displayName);
-  const nameToUse = user.note_name || user.line_name;
-
-  console.log('[Webhook] From ' + nameToUse + ': ' + messageText);
-
-  await enqueueMessage({
-    userId,
-    userName: nameToUse,
-    messageText,
-    messageId,
-    timestamp: Date.now(),
-    replyToken,
-  });
-}
 
 const PORT = process.env.PORT || process.env.WEBHOOK_PORT || 3000;
 app.listen(PORT, () => {
